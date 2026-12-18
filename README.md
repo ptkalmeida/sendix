@@ -1,0 +1,37 @@
+# Sendix
+
+Plataforma de uso interno para emitir, consultar e cancelar NFS-e da Algorix pela API oficial do
+Sistema Nacional NFS-e (Sefin Nacional), com certificado digital A1.
+
+**Responsável pelo projeto:** Sendila Pinheiro Conceição
+
+## O que faz
+
+| Comando | Para quê |
+|---|---|
+| `python emitir_nfse.py <planilha.xlsx>` | Emite as notas do mês a partir da planilha de faturamento |
+| `python eventos_nfse.py consultar <chave>` | Mostra a nota e se ela foi cancelada |
+| `python eventos_nfse.py cancelar <chave> ...` | Cancela a nota (definitivo) |
+| `python parametros_municipio.py` | Confere alíquota de ISS e retenções no município |
+
+Todos têm o modo de simulação (sem envio) ou de Produção Restrita (ambiente de teste do governo) antes da
+produção. O passo a passo completo está em [`emissor_nfse_algorix/LEIA-ME.txt`](emissor_nfse_algorix/LEIA-ME.txt).
+
+## Instalação
+
+```
+cd emissor_nfse_algorix
+pip install -r requirements.txt
+python -m unittest discover -s tests
+```
+
+Os testes não usam internet nem o certificado real.
+
+## Segurança
+
+- O certificado (`.pfx`), a senha, as planilhas e a pasta `saida/` **nunca** entram no repositório (ver `.gitignore`).
+- A senha do certificado é pedida a cada execução e não é gravada.
+
+## Planejamento
+
+Escopo, riscos e andamento: [`.ai/planejamento/01-visao-geral.md`](.ai/planejamento/01-visao-geral.md).

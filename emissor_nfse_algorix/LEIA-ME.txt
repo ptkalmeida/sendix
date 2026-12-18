@@ -1,0 +1,88 @@
+EMISSOR DE NFS-e DA ALGORIX — API DO SISTEMA NACIONAL
+=====================================================
+
+O QUE FAZ
+Lê a planilha mensal de faturamento (Faturamento_NFSe_<mês>.xlsx), monta uma DPS por
+nota com status "A emitir", valida no esquema oficial (XSD v1.01), assina com o
+certificado A1 da Algorix e envia uma a uma para a API do Sistema Nacional NFS-e.
+Salva o XML de cada NFS-e, um relatório (relatorio.csv) e uma cópia da planilha com
+número e chave de cada nota.
+
+O QUE PRECISA
+1. Python 3.10 ou mais novo (python.org). Na instalação, marcar "Add Python to PATH".
+2. Certificado digital e-CNPJ A1 da Algorix (arquivo .pfx) e a senha.
+3. Instalar as bibliotecas, uma vez, no Prompt de Comando, dentro desta pasta:
+       pip install -r requirements.txt
+
+CONFIGURAÇÃO (config.ini)
+- [certificado] arquivo_pfx: caminho do .pfx (ex.: C:\Certificados\algorix_a1.pfx).
+  A senha é pedida a cada execução e não é gravada.
+- [emissao] serie: série própria das DPS (1 a 49999). Não usar a mesma série de outro
+  sistema emissor (ex.: Omie).
+- [api]: endereços da Produção Restrita e da Produção. Confirmar na documentação oficial
+  (gov.br/nfse > Documentação técnica > APIs) antes do primeiro uso.
+
+COMO USAR (no Prompt de Comando, dentro desta pasta)
+1) Simular (não envia nada; só monta e valida os XML):
+       python emitir_nfse.py Faturamento_NFSe_Dez2026.xlsx
+2) Testar na Produção Restrita (notas sem validade fiscal), começando com 1 nota:
+       python emitir_nfse.py Faturamento_NFSe_Dez2026.xlsx --modo homologacao --limite 1
+3) Emitir de verdade (pede para digitar EMITIR <quantidade>):
+       python emitir_nfse.py Faturamento_NFSe_Dez2026.xlsx --modo producao
+   Opções: --limite N (no máximo N notas), --contrato 2023/00072 (só um contrato).
+
+CONSULTAR UMA NOTA (dados e se foi cancelada)
+   A chave de acesso (50 números) está no relatório, na planilha atualizada ou no PDF da nota.
+       python eventos_nfse.py consultar <chave> --modo producao
+   (use --modo homologacao para notas de teste da Produção Restrita)
+
+CANCELAR UMA NOTA (DEFINITIVO, NÃO TEM VOLTA)
+   Motivo: 1 = Erro na emissão, 2 = Serviço não prestado, 9 = Outros.
+   Justificativa: texto de 15 a 255 caracteres.
+   1) Simular (só monta e valida o pedido; não envia):
+       python eventos_nfse.py cancelar <chave> --motivo 1 --justificativa "Valor informado errado"
+   2) Na Produção Restrita (nota de teste):
+       python eventos_nfse.py cancelar <chave> --motivo 1 --justificativa "..." --modo homologacao
+   3) De verdade (mostra a nota e pede para digitar CANCELAR <número da nota>):
+       python eventos_nfse.py cancelar <chave> --motivo 1 --justificativa "..." --modo producao
+   O programa não envia nada se a nota não for encontrada ou já estiver cancelada.
+   Se a API não responder, rode "consultar" antes de tentar de novo.
+   Atenção: depois de cancelar, a nota continua registrada como emitida em
+   controle_numeracao.json, então o emissor não a reemite sozinho para o mesmo contrato e mês.
+
+CONFERIR OS PARÂMETROS DO MUNICÍPIO (só consulta)
+   Mostra o convênio do Rio, a alíquota de ISS do serviço 01.01.01 e as retenções da Algorix,
+   e avisa se a alíquota for diferente da esperada (config.ini, [parametros]).
+       python parametros_municipio.py --modo producao
+
+TESTES AUTOMÁTICOS (não usam internet nem o certificado real)
+       python -m unittest discover -s tests
+
+SEGURANÇA
+- Linhas com problema (valor não bate com os itens, CNPJ inválido, retenção diferente
+  do cálculo) são puladas e listadas no início.
+- Uma nota já emitida (mesmo contrato, tomador e mês) não é enviada de novo.
+- Se a API não responder, o programa para. Na próxima execução ele consulta se a nota
+  foi gerada antes de reenviar, para não duplicar.
+- A numeração das DPS fica em controle_numeracao.json. Não apague esse arquivo.
+
+ANTES DA PRIMEIRA EMISSÃO REAL (equipe de TI)
+- Testar na Produção Restrita com o certificado real e conferir a nota gerada.
+- Confirmar no Swagger da API o nome do campo do envio (o programa usa
+  "dpsXmlGZipB64") e os campos da resposta ("chaveAcesso", "nfseXmlGZipB64", "erros").
+- Algoritmo da assinatura: o programa usa SHA-1. Se a API recusar a assinatura
+  (erro E0714), trocar para sha256 no config.ini.
+- Cancelamento: confirmar no Swagger o nome do campo do envio do evento (o programa usa
+  "pedidoRegistroEventoXmlGZipB64"; dá para trocar em config.ini, campo_envio_evento) e
+  fazer 1 emissão + 1 cancelamento na Produção Restrita antes de usar em produção.
+- Parâmetros do município: confirmar no Swagger os caminhos da consulta (config.ini,
+  seção [parametros]). O manual traz o mesmo caminho para retenções e benefícios.
+- O esquema local (pasta schemas) teve um ajuste: o padrão da série vinha com ^ e $,
+  que o validador local não aceita. A regra é a mesma do esquema oficial.
+
+O QUE A NOTA LEVA (igual ao Emissor Nacional web)
+- Código 01.01.01 / municipal 001, NBS 115029000, indicador 100301.
+- ISS 5% não retido (alíquota vem do município, não é informada na DPS).
+- PIS 0,65% e COFINS 3% de apuração própria; IRRF 1,5% retido; PIS/COFINS/CSLL
+  retidos (4,65%) para os tomadores marcados "Sim" na planilha.
+- IBS/CBS: CST 000, classificação 000001.

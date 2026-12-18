@@ -1,0 +1,20 @@
+# Repositório Sendix: só entra o que estiver liberado abaixo.
+# Tudo o mais nesta pasta (exportações da Omie, planilhas de notas e clientes) fica FORA do git.
+/*
+!/.gitignore
+!/README.md
+!/.ai/
+!/emissor_nfse_algorix/
+
+# Nunca versionar
+*.pfx
+*.p12
+*.pem
+*.xlsx
+*.xls
+*.csv
+__pycache__/
+*.pyc
+emissor_nfse_algorix/saida/
+emissor_nfse_algorix/controle_numeracao.json
+emissor_nfse_algorix/controle_numeracao.json.tmp
