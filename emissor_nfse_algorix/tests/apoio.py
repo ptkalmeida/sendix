@@ -36,10 +36,21 @@ telefone = 2131394056
 email = financeiro@algorix.com
 opcao_simples_nacional = 1
 regime_especial = 0
+[tributos]
+aliquota_pis = 0.0065
+aliquota_cofins = 0.03
+aliquota_csll_retida = 0.01
+aliquota_irrf = 0.015
+limite_dispensa_retencao = 10
+situacao_pis_cofins = 01
+indicador_operacao_ibscbs = 100301
+cst_ibscbs = 000
+classificacao_ibscbs = 000001
 [certificado]
 arquivo_pfx =
 [emissao]
-serie = 1
+serie = 99
+proximo_numero_dps =
 algoritmo_assinatura = sha1
 [api]
 url_homologacao = https://exemplo.invalido/hom
@@ -89,6 +100,58 @@ def nota(valor=1000, retem="Sim", **outros):
     })
     n.update(outros)
     return n
+
+
+CAB_NOTAS = ["Nº", "Status", "Data de competência", "Tomador", "CNPJ/CPF do tomador", "E-mail do tomador", "Serviço",
+             "Cód. Tributação Nacional", "Descrição do serviço (texto da nota)", "Nº contrato", "Período de referência",
+             "Valor do serviço (R$)", "Desconto incondicionado (R$)", "Alíquota ISS", "ISS retido pelo tomador?",
+             "Valor do ISS (R$)", "IRRF retido (R$)", "PIS/COFINS/CSLL retidos (R$)", "INSS retido (R$)",
+             "Valor líquido (R$)", "Vencimento", "Nº NFS-e emitida", "Chave de acesso", "Observações"]
+
+
+def linha_planilha(tomador="CLIENTE DE TESTE LTDA", cnpj=CNPJ_TOMADOR, valor=1000.0, irrf=15.0, pcc=46.5,
+                   status="A emitir", servico="Análise de sistemas", contrato="2026/00001", desconto=0, inss=0):
+    """Uma linha da aba 'Notas a Emitir', já com os valores que o Excel teria calculado."""
+    return {"Nº": 1, "Status": status, "Data de competência": dt.datetime(2026, 12, 1), "Tomador": tomador,
+            "CNPJ/CPF do tomador": cnpj, "E-mail do tomador": "nf@cliente-teste.com.br", "Serviço": servico,
+            "Cód. Tributação Nacional": "010101",
+            "Descrição do serviço (texto da nota)": f"Prestacao de servicos conforme contrato {contrato}",
+            "Nº contrato": contrato, "Período de referência": "12/2026", "Valor do serviço (R$)": valor,
+            "Desconto incondicionado (R$)": desconto, "Alíquota ISS": 0.05, "ISS retido pelo tomador?": "Não",
+            "Valor do ISS (R$)": round(valor * 0.05, 2), "IRRF retido (R$)": irrf,
+            "PIS/COFINS/CSLL retidos (R$)": pcc, "INSS retido (R$)": inss,
+            "Valor líquido (R$)": valor - irrf - pcc - inss}
+
+
+def planilha_controle(linhas, tomadores_retem=None):
+    """Grava num arquivo temporário uma planilha no formato NFS-e_Emissor_Nacional_Algorix.xlsx (dados fictícios)."""
+    import openpyxl
+    tomadores_retem = tomadores_retem or {"CLIENTE DE TESTE LTDA": "Sim", "OUTRO CLIENTE LTDA": "Não"}
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Notas a Emitir"
+    for j, c in enumerate(CAB_NOTAS, 1):
+        ws.cell(4, j, c)
+    for i, ln in enumerate(linhas, 5):
+        for j, c in enumerate(CAB_NOTAS, 1):
+            ws.cell(i, j, ln.get(c))
+    t = wb.create_sheet("Tomadores")
+    for j, c in enumerate(["Nome (razão social)", "Contrato(s)", "CNPJ/CPF", "Inscrição municipal", "CEP", "Endereço",
+                           "Município/UF", "E-mail p/ envio da nota", "Telefone",
+                           "Retém PIS/COFINS/CSLL? (nov/2026)", "Valor nov/2026 (R$)"], 1):
+        t.cell(4, j, c)
+    for i, (nome, ret) in enumerate(tomadores_retem.items(), 5):
+        t.cell(i, 1, nome)
+        t.cell(i, 10, ret)
+    s = wb.create_sheet("Serviços")
+    for j, c in enumerate(["Serviço (nome curto)", "Item LC 116", "Cód. Tributação Nacional",
+                           "Cód. Tributação Municipal (Rio)", "Código NBS", "Alíquota ISS"], 1):
+        s.cell(4, j, c)
+    for j, v in enumerate(["Análise de sistemas", "1.01", "010101", "001", "115029000", 0.05], 1):
+        s.cell(5, j, v)
+    caminho = Path(tempfile.mkdtemp(prefix="nfse_teste_")) / "NFS-e_Emissor_Nacional_Algorix.xlsx"
+    wb.save(caminho)
+    return caminho
 
 
 def tomadores():

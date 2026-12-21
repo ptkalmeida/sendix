@@ -1,5 +1,8 @@
 """Testes do emissor existente (emitir_nfse.py). Rodam sem internet e sem certificado real."""
 import base64
+import contextlib
+import io
+import sys
 import datetime as dt
 import gzip
 import json
@@ -12,7 +15,7 @@ import openpyxl
 from lxml import etree
 
 from apoio import (base, config, parametros, nota, tomadores, certificado_teste, verificar_assinatura,
-                   RespostaFalsa, RequestsFalso, CNPJ_TOMADOR)
+                   RespostaFalsa, RequestsFalso, CNPJ_TOMADOR, planilha_controle, linha_planilha)
 
 D = Decimal
 
@@ -174,37 +177,103 @@ class ClienteApi(unittest.TestCase):
 
 
 class Planilha(unittest.TestCase):
-    def test_le_planilha_no_formato_esperado(self):
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "Notas do mês"
-        cab = ["Nº", "Status", "Data de competência", "CNPJ do tomador", "Razão social do tomador",
-               "E-mail p/ envio da NF", "Nº contrato", "Descrição do serviço (texto da nota)", "Valor do serviço (R$)",
-               "Conferência com itens", "ISS retido?", "Retém PIS/COFINS/CSLL?", "IRRF retido (R$)",
-               "Total PIS/COFINS/CSLL retido (R$)", "PIS próprio (R$)", "COFINS próprio (R$)", "Valor líquido (R$)"]
-        for i, c in enumerate(cab, 1):
-            ws.cell(4, i, c)
-        n = nota()
-        for i, c in enumerate(cab, 1):
-            v = n[c]
-            ws.cell(5, i, float(v) if isinstance(v, Decimal) else v)
-        par = wb.create_sheet("Parâmetros")
-        for i, (k, v) in enumerate(parametros().items(), 5):
-            par.cell(i, 1, k)
-            par.cell(i, 2, v)
-        caminho = Path(tempfile.mkdtemp()) / "Faturamento_NFSe_Teste.xlsx"
-        wb.save(caminho)
-        p, toma, notas = base.ler_planilha(str(caminho))
-        self.assertEqual(len(notas), 1)
-        self.assertEqual(notas[0]["Nº contrato"], "2026/00001")
-        self.assertEqual(p["Código NBS"], "115029000")
-        self.assertEqual(toma, {})
+    """Leitura da planilha de controle NFS-e_Emissor_Nacional_Algorix.xlsx."""
 
-    def test_planilha_sem_aba_obrigatoria(self):
-        caminho = Path(tempfile.mkdtemp()) / "vazia.xlsx"
-        openpyxl.Workbook().save(caminho)
+    def ler(self, linhas, **kw):
+        return base.ler_planilha(str(planilha_controle(linhas, **kw)), config())
+
+    def erros(self, n):
+        return base.checar(n, base.calcular(n, n["_par"]), {})
+
+    def test_le_as_notas_e_busca_servico_e_retencao(self):
+        toma, notas = self.ler([linha_planilha(),
+                                linha_planilha("OUTRO CLIENTE LTDA", pcc=0, status="Emitida", contrato="2026/00002")])
+        self.assertEqual(toma, {})
+        self.assertEqual(len(notas), 2)
+        a, b = notas
+        self.assertEqual((a["_linha"], a["Status"], a["Nº contrato"]), (5, "A emitir", "2026/00001"))
+        self.assertEqual(a["Razão social do tomador"], "CLIENTE DE TESTE LTDA")
+        self.assertEqual(a["CNPJ do tomador"], CNPJ_TOMADOR)
+        self.assertEqual(a["E-mail p/ envio da NF"], "nf@cliente-teste.com.br")
+        self.assertEqual((a["Retém PIS/COFINS/CSLL?"], b["Retém PIS/COFINS/CSLL?"]), ("Sim", "Não"))
+        self.assertEqual(a["_par"]["Código de Tributação Nacional"], "010101")
+        self.assertEqual(a["_par"]["Código Complementar Municipal"], "001")
+        self.assertEqual(a["_par"]["Código NBS"], "115029000")
+        self.assertEqual(a["_par"]["Situação PIS/COFINS"], "01")
+        self.assertEqual(self.erros(a), [])
+        self.assertEqual(self.erros(b), [])
+
+    def test_nota_lida_gera_dps_valida(self):
+        schema = etree.XMLSchema(etree.parse(str(base.AQUI / "schemas" / "DPS_v1.01.xsd")))
+        _, (n,) = self.ler([linha_planilha()])
+        calc = base.calcular(n, n["_par"])
+        dps, _ = base.montar_dps(n, calc, n["_par"], {}, config(), "2", "1", 1)
+        self.assertEqual(base.validar_xsd(dps, schema), [])
+        self.assertIsNone(dps.find(f".//{{{base.NS}}}toma/{{{base.NS}}}end"))  # sem endereço
+
+    def test_problemas_de_cadastro_e_casos_nao_tratados(self):
+        casos = {
+            "tomador não cadastrado": dict(tomador="CLIENTE DE TESTE LTDA", cnpj="não cadastrado"),
+            "Retém PIS/COFINS/CSLL": dict(tomador="CLIENTE SEM CADASTRO LTDA"),
+            "não encontrado na aba Serviços": dict(servico="Serviço inexistente"),
+            "desconto": dict(desconto=100),
+            "INSS": dict(inss=50),
+            "difere do cálculo": dict(pcc=1.23),
+        }
+        for trecho, kw in casos.items():
+            with self.subTest(trecho):
+                _, (n,) = self.ler([linha_planilha(**kw)])
+                self.assertTrue(any(trecho in e for e in self.erros(n)), self.erros(n))
+
+    def test_linhas_vazias_sao_ignoradas(self):
+        _, notas = self.ler([linha_planilha(), {"Nº": 2}, linha_planilha(status=None)])
+        self.assertEqual(len(notas), 1)
+
+    def test_planilha_errada_ou_sem_valores_calculados(self):
+        vazia = Path(tempfile.mkdtemp()) / "vazia.xlsx"
+        openpyxl.Workbook().save(vazia)
         with self.assertRaises(SystemExit):
-            base.ler_planilha(str(caminho))
+            base.ler_planilha(str(vazia), config())
+        with self.assertRaises(SystemExit):  # CNPJ é fórmula: sem valor = planilha não salva pelo Excel
+            self.ler([linha_planilha(cnpj=None)])
+
+    def test_config_sem_tributos(self):
+        cfg = config()
+        cfg.remove_option("tributos", "situacao_pis_cofins")
+        with self.assertRaises(SystemExit):
+            base.ler_planilha(str(planilha_controle([linha_planilha()])), cfg)
+
+    def test_devolve_numero_e_chave_na_copia_da_planilha(self):
+        caminho = planilha_controle([linha_planilha()])
+        res = [dict(linha=5, situacao="EMITIDA", nfse="808", chave="9" * 50, mensagem="")]
+        for amb, status in (("homologacao", "A emitir"), ("producao", "Emitida")):
+            with self.subTest(amb=amb):
+                pasta = Path(tempfile.mkdtemp())
+                base.atualizar_planilha(str(caminho), res, pasta, amb)
+                ws = openpyxl.load_workbook(pasta / f"NFS-e_Emissor_Nacional_Algorix_{amb}.xlsx")["Notas a Emitir"]
+                self.assertEqual((ws["B5"].value, ws["V5"].value, ws["W5"].value), (status, "808", "9" * 50))
+                self.assertIn(amb, ws["X5"].value)
+        self.assertEqual(openpyxl.load_workbook(caminho)["Notas a Emitir"]["V5"].value, None)  # original intacta
+
+    def test_simulacao_completa_pela_linha_de_comando(self):
+        pasta = Path(tempfile.mkdtemp())
+        cfg = config()
+        cfg["saida"]["pasta"] = str(pasta / "saida")
+        ini = pasta / "config.ini"
+        with open(ini, "w", encoding="utf-8") as f:
+            cfg.write(f)
+        planilha = planilha_controle([linha_planilha(), linha_planilha("OUTRO CLIENTE LTDA", pcc=0, contrato="2026/00002"),
+                                      linha_planilha(inss=50, contrato="2026/00003")])
+        argv = sys.argv
+        sys.argv = ["emitir_nfse.py", str(planilha), "--config", str(ini)]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as saida:
+                base.main()
+        finally:
+            sys.argv = argv
+        self.assertIn("Notas a processar: 2", saida.getvalue())
+        self.assertIn("INSS retido não é tratado", saida.getvalue())
+        self.assertEqual(len(list((pasta / "saida").glob("simulacao_*/dps/*.xml"))), 2)
 
 
 class ControleNumeracao(unittest.TestCase):
@@ -216,6 +285,40 @@ class ControleNumeracao(unittest.TestCase):
         self.assertEqual(json.loads(caminho.read_text("utf-8"))["homologacao"]["proximo_numero"], 7)
         self.assertEqual(base.Controle(caminho, "homologacao").amb["proximo_numero"], 7)
         self.assertEqual(base.Controle(caminho, "producao").amb["proximo_numero"], 1)
+
+    def test_numero_inicial_continua_a_serie_sem_voltar(self):
+        caminho = Path(tempfile.mkdtemp()) / "controle.json"
+        c = base.Controle(caminho, "producao", 245)
+        self.assertEqual(c.amb["proximo_numero"], 245)
+        c.amb["proximo_numero"] = 260
+        c.salvar()
+        self.assertEqual(base.Controle(caminho, "producao", 245).amb["proximo_numero"], 260)
+
+    def _rodar_main(self, modo, proximo):
+        pasta = Path(tempfile.mkdtemp())
+        cfg = config()
+        cfg["saida"]["pasta"] = str(pasta / "saida")
+        cfg["emissao"]["proximo_numero_dps"] = proximo
+        ini = pasta / "config.ini"
+        with open(ini, "w", encoding="utf-8") as f:
+            cfg.write(f)
+        argv = sys.argv
+        sys.argv = ["emitir_nfse.py", str(planilha_controle([linha_planilha()])), "--config", str(ini), "--modo", modo]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                base.main()
+        finally:
+            sys.argv = argv
+
+    def test_producao_exige_proximo_numero_dps(self):
+        with self.assertRaises(SystemExit) as erro:
+            self._rodar_main("producao", "")
+        self.assertIn("proximo_numero_dps", str(erro.exception))
+
+    def test_proximo_numero_dps_invalido(self):
+        with self.assertRaises(SystemExit) as erro:
+            self._rodar_main("producao", "abc")
+        self.assertIn("número inteiro", str(erro.exception))
 
     def test_chave_da_nota(self):
         self.assertEqual(base.chave_nota(nota()), "2026/00001|11222333000181|2026-12")

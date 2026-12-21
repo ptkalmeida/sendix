@@ -9,7 +9,7 @@ Sistema Nacional NFS-e (Sefin Nacional), com certificado digital A1.
 
 | Comando | Para quê |
 |---|---|
-| `python emitir_nfse.py <planilha.xlsx>` | Emite as notas do mês a partir da planilha de faturamento |
+| `python emitir_nfse.py NFS-e_Emissor_Nacional_Algorix.xlsx` | Emite as notas "A emitir" da planilha de controle |
 | `python eventos_nfse.py consultar <chave>` | Mostra a nota e se ela foi cancelada |
 | `python eventos_nfse.py cancelar <chave> ...` | Cancela a nota (definitivo) |
 | `python parametros_municipio.py` | Confere alíquota de ISS e retenções no município |
