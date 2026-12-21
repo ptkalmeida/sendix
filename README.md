@@ -19,6 +19,10 @@ produção. O passo a passo completo está em [`emissor_nfse_algorix/LEIA-ME.txt
 
 ## Instalação
 
+**Para testar no Windows sem usar terminal, siga [`TESTAR-NO-SEU-PC.md`](TESTAR-NO-SEU-PC.md)** (`instalar.bat`, `simular.bat`, `testar_homologacao.bat`).
+
+Pelo terminal:
+
 ```
 cd emissor_nfse_algorix
 pip install -r requirements.txt
