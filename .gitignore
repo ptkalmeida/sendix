@@ -4,6 +4,9 @@
 !/.gitignore
 !/README.md
 !/TESTAR-NO-SEU-PC.md
+!/PENDENCIAS.md
+!/AGENTS.md
+!/CLAUDE.md
 !/.gitattributes
 !/.ai/
 !/emissor_nfse_algorix/

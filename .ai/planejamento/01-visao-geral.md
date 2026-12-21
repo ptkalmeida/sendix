@@ -144,8 +144,13 @@ A confirmar antes da emissão real:
 
 ## 10. Pendências de informação
 
+Lista operacional atualizada (testes, ajustes e decisões): [`PENDENCIAS.md`](../../PENDENCIAS.md).
+
+
 - ~~Planilha mensal de exemplo~~ — resolvido: planilha de controle recebida em 21/12/2026 (item 1.7).
   Simulação com as 70 notas de nov/2026: 70 DPS válidas no esquema oficial.
 - Telefone do prestador: `config.ini` tem (21) 3139-4056; as NFS-e de nov/2026 têm (21) 2224-7279.
   Adiado pela solicitante em 21/12/2026 (não tratar no momento).
 - Pasta `.ai/skills/` e `.ai/guidelines/` citadas no `AGENTS.md` não existem neste computador.
+- `AGENTS.md` e `CLAUDE.md` copiados para a raiz do repositório em 21/12/2026 (antes ficavam só na Área de Trabalho),
+  para valerem em qualquer PC. A seção "Comandos do projeto" foi preenchida.

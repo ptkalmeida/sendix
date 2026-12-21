@@ -36,6 +36,12 @@ Os testes não usam internet nem o certificado real.
 - O certificado (`.pfx`), a senha, as planilhas e a pasta `saida/` **nunca** entram no repositório (ver `.gitignore`).
 - A senha do certificado é pedida a cada execução e não é gravada.
 
+## O que falta
+
+Testes a fazer, ajustes esperados e decisões pendentes: [`PENDENCIAS.md`](PENDENCIAS.md).
+
 ## Planejamento
 
 Escopo, riscos e andamento: [`.ai/planejamento/01-visao-geral.md`](.ai/planejamento/01-visao-geral.md).
+
+Regras de trabalho para agentes de IA (planejar → testar → PR): [`AGENTS.md`](AGENTS.md).
