@@ -2,8 +2,9 @@ EMISSOR DE NFS-e DA ALGORIX — API DO SISTEMA NACIONAL
 =====================================================
 
 O QUE FAZ
-Lê a planilha mensal de faturamento (Faturamento_NFSe_<mês>.xlsx), monta uma DPS por
-nota com status "A emitir", valida no esquema oficial (XSD v1.01), assina com o
+Lê a planilha de controle NFS-e_Emissor_Nacional_Algorix.xlsx (a mesma usada para emitir
+no site do Emissor Nacional), monta uma DPS por nota com status "A emitir" na aba
+"Notas a Emitir", valida no esquema oficial (XSD v1.01), assina com o
 certificado A1 da Algorix e envia uma a uma para a API do Sistema Nacional NFS-e.
 Salva o XML de cada NFS-e, um relatório (relatorio.csv) e uma cópia da planilha com
 número e chave de cada nota.
@@ -17,18 +18,39 @@ O QUE PRECISA
 CONFIGURAÇÃO (config.ini)
 - [certificado] arquivo_pfx: caminho do .pfx (ex.: C:\Certificados\algorix_a1.pfx).
   A senha é pedida a cada execução e não é gravada.
-- [emissao] serie: série própria das DPS (1 a 49999). Não usar a mesma série de outro
-  sistema emissor (ex.: Omie).
+- [emissao] serie: série das DPS (1 a 49999). O Sendix continua a série 99, a mesma das
+  notas de nov/2026.
+- [emissao] proximo_numero_dps: OBRIGATÓRIO para emitir em produção. É o número da última
+  DPS já emitida na série 99, mais 1. Onde achar: campo "Número da DPS" no DANFSe (PDF) da
+  última nota, ou <nDPS> no XML dela. Se o número estiver errado para baixo, o governo
+  recusa a nota por duplicidade. Depois da primeira emissão o programa segue sozinho
+  (controle_numeracao.json) e nunca volta para trás.
+- [tributos]: alíquotas de PIS, COFINS, CSLL e IRRF, limite de dispensa de R$ 10 e
+  códigos de PIS/COFINS e IBS/CBS. Os códigos do serviço (01.01.01 / 001 / NBS) vêm da
+  aba "Serviços" da planilha.
 - [api]: endereços da Produção Restrita e da Produção. Confirmar na documentação oficial
   (gov.br/nfse > Documentação técnica > APIs) antes do primeiro uso.
 
+A PLANILHA (NFS-e_Emissor_Nacional_Algorix.xlsx)
+- Aba "Notas a Emitir": preencher as linhas amarelas com status "A emitir", escolhendo
+  tomador e serviço nas listas. Valor, IRRF e PIS/COFINS/CSLL retidos como sempre.
+- "Retém PIS/COFINS/CSLL?" de cada cliente vem da aba "Tomadores" (coluna J).
+- SALVAR NO EXCEL antes de rodar: CNPJ e e-mail do tomador são fórmulas, e o programa
+  lê o valor que o Excel calculou.
+- O programa NÃO altera a planilha original. Fora da simulação, grava uma cópia na pasta
+  de saída com "Nº NFS-e emitida" e "Chave de acesso" preenchidos (e, em produção,
+  status "Emitida"). Confira e use essa cópia como a nova planilha de controle.
+- São puladas e avisadas: notas com desconto, INSS ou ISS retido; tomador fora da aba
+  Tomadores; serviço fora da aba Serviços; retenção diferente do cálculo.
+- O endereço do tomador não vai na nota: a Sefin completa pelo CNPJ, como no site.
+
 COMO USAR (no Prompt de Comando, dentro desta pasta)
 1) Simular (não envia nada; só monta e valida os XML):
-       python emitir_nfse.py Faturamento_NFSe_Dez2026.xlsx
+       python emitir_nfse.py NFS-e_Emissor_Nacional_Algorix.xlsx
 2) Testar na Produção Restrita (notas sem validade fiscal), começando com 1 nota:
-       python emitir_nfse.py Faturamento_NFSe_Dez2026.xlsx --modo homologacao --limite 1
+       python emitir_nfse.py NFS-e_Emissor_Nacional_Algorix.xlsx --modo homologacao --limite 1
 3) Emitir de verdade (pede para digitar EMITIR <quantidade>):
-       python emitir_nfse.py Faturamento_NFSe_Dez2026.xlsx --modo producao
+       python emitir_nfse.py NFS-e_Emissor_Nacional_Algorix.xlsx --modo producao
    Opções: --limite N (no máximo N notas), --contrato 2023/00072 (só um contrato).
 
 CONSULTAR UMA NOTA (dados e se foi cancelada)
@@ -72,6 +94,10 @@ ANTES DA PRIMEIRA EMISSÃO REAL (equipe de TI)
   "dpsXmlGZipB64") e os campos da resposta ("chaveAcesso", "nfseXmlGZipB64", "erros").
 - Algoritmo da assinatura: o programa usa SHA-1. Se a API recusar a assinatura
   (erro E0714), trocar para sha256 no config.ini.
+- Preencher [emissao] proximo_numero_dps (última DPS da série 99 + 1) antes da
+  primeira emissão em produção.
+- CST de PIS/COFINS (config.ini, [tributos] situacao_pis_cofins = 01): confirmar com a
+  contabilidade.
 - Cancelamento: confirmar no Swagger o nome do campo do envio do evento (o programa usa
   "pedidoRegistroEventoXmlGZipB64"; dá para trocar em config.ini, campo_envio_evento) e
   fazer 1 emissão + 1 cancelamento na Produção Restrita antes de usar em produção.
@@ -84,5 +110,6 @@ O QUE A NOTA LEVA (igual ao Emissor Nacional web)
 - Código 01.01.01 / municipal 001, NBS 115029000, indicador 100301.
 - ISS 5% não retido (alíquota vem do município, não é informada na DPS).
 - PIS 0,65% e COFINS 3% de apuração própria; IRRF 1,5% retido; PIS/COFINS/CSLL
-  retidos (4,65%) para os tomadores marcados "Sim" na planilha.
+  retidos (4,65%) para os tomadores marcados "Sim" na aba Tomadores.
+- Conferido: o cálculo bate com as 70 NFS-e emitidas em nov/2026.
 - IBS/CBS: CST 000, classificação 000001.

@@ -3,8 +3,8 @@
 """
 Emissor de NFS-e da Algorix pela API do Sistema Nacional NFS-e (Sefin Nacional).
 
-Lê a planilha mensal de faturamento (abas "Notas do mês", "Parâmetros" e
-"Tomadores"), monta uma DPS por linha com status "A emitir", valida contra o
+Lê a planilha de controle NFS-e_Emissor_Nacional_Algorix.xlsx (abas "Notas a Emitir",
+"Tomadores" e "Serviços"), monta uma DPS por linha com status "A emitir", valida contra o
 esquema oficial (XSD v1.01), assina com o certificado A1 da empresa e envia
 uma a uma para a API. Grava o XML de cada NFS-e gerada, um relatório da
 execução e uma cópia da planilha com número e chave preenchidos.
@@ -15,9 +15,9 @@ Modos:
   producao     envia para a Produção (notas reais). Pede confirmação digitada.
 
 Uso:
-  python emitir_nfse.py Faturamento_NFSe_Dez2026.xlsx
-  python emitir_nfse.py Faturamento_NFSe_Dez2026.xlsx --modo homologacao --limite 1
-  python emitir_nfse.py Faturamento_NFSe_Dez2026.xlsx --modo producao
+  python emitir_nfse.py NFS-e_Emissor_Nacional_Algorix.xlsx
+  python emitir_nfse.py NFS-e_Emissor_Nacional_Algorix.xlsx --modo homologacao --limite 1
+  python emitir_nfse.py NFS-e_Emissor_Nacional_Algorix.xlsx --modo producao
 """
 import argparse
 import base64
@@ -115,52 +115,121 @@ def nome_arquivo(s):
 
 
 # ----------------------------------------------------------------- planilha
-def ler_planilha(caminho):
+ABA_NOTAS = "Notas a Emitir"
+# Colunas da aba "Notas a Emitir" (cabeçalho na linha 4) -> nome usado dentro do programa
+COLUNAS_NOTAS = {
+    "Nº": "Nº",
+    "Status": "Status",
+    "Data de competência": "Data de competência",
+    "Tomador": "Razão social do tomador",
+    "CNPJ/CPF do tomador": "CNPJ do tomador",
+    "E-mail do tomador": "E-mail p/ envio da NF",
+    "Serviço": "Serviço",
+    "Descrição do serviço (texto da nota)": "Descrição do serviço (texto da nota)",
+    "Nº contrato": "Nº contrato",
+    "Valor do serviço (R$)": "Valor do serviço (R$)",
+    "Desconto incondicionado (R$)": "Desconto incondicionado (R$)",
+    "ISS retido pelo tomador?": "ISS retido?",
+    "IRRF retido (R$)": "IRRF retido (R$)",
+    "PIS/COFINS/CSLL retidos (R$)": "Total PIS/COFINS/CSLL retido (R$)",
+    "INSS retido (R$)": "INSS retido (R$)",
+    "Valor líquido (R$)": "Valor líquido (R$)",
+}
+# config.ini [tributos] -> nome do parâmetro usado no cálculo e na DPS
+TRIBUTOS = {
+    "aliquota_pis": "Alíquota PIS (débito próprio e retenção)",
+    "aliquota_cofins": "Alíquota COFINS (débito próprio e retenção)",
+    "aliquota_csll_retida": "Alíquota CSLL retida",
+    "aliquota_irrf": "Alíquota IRRF retido",
+    "limite_dispensa_retencao": "Limite de dispensa de retenção (R$)",
+    "situacao_pis_cofins": "Situação PIS/COFINS",
+    "indicador_operacao_ibscbs": "Indicador da operação (IBS/CBS)",
+    "cst_ibscbs": "CST IBS/CBS",
+    "classificacao_ibscbs": "Classificação tributária IBS/CBS",
+}
+
+
+def _cabecalho(ws, linha=4):
+    return {str(c.value).strip(): c.column - 1 for c in ws[linha] if c.value not in (None, "")}
+
+
+def parametros_tributos(cfg):
+    if not cfg.has_section("tributos"):
+        sys.exit("Falta a seção [tributos] no config.ini.")
+    falta = [k for k in TRIBUTOS if not cfg["tributos"].get(k, "").strip()]
+    if falta:
+        sys.exit("Faltam no config.ini, seção [tributos]: " + ", ".join(falta))
+    return {nome: cfg["tributos"][k].strip() for k, nome in TRIBUTOS.items()}
+
+
+def ler_planilha(caminho, cfg):
+    """Lê a planilha de controle NFS-e_Emissor_Nacional_Algorix.xlsx.
+    Devolve (tomadores_com_endereço, notas). Cada nota leva em '_par' os parâmetros do seu serviço
+    e em '_erros_planilha' os problemas de cadastro encontrados."""
     wb = openpyxl.load_workbook(caminho, data_only=True)
-    for aba in ("Notas do mês", "Parâmetros"):
+    for aba in (ABA_NOTAS, "Tomadores", "Serviços"):
         if aba not in wb.sheetnames:
-            sys.exit(f"A planilha não tem a aba '{aba}'.")
-    # Parâmetros: coluna A = nome, B = valor
-    par = {}
-    for r in wb["Parâmetros"].iter_rows(min_row=5, values_only=True):
-        if r[0]:
-            par[str(r[0]).strip()] = r[1]
-    obrig = ["Código de Tributação Nacional", "Código Complementar Municipal", "Código NBS",
-             "Indicador da operação (IBS/CBS)", "Situação PIS/COFINS", "Alíquota PIS (débito próprio e retenção)",
-             "Alíquota COFINS (débito próprio e retenção)", "Alíquota CSLL retida", "Alíquota IRRF retido",
-             "Limite de dispensa de retenção (R$)", "CST IBS/CBS", "Classificação tributária IBS/CBS"]
-    falta = [k for k in obrig if par.get(k) in (None, "")]
+            sys.exit(f"A planilha não tem a aba '{aba}'. Use a planilha NFS-e_Emissor_Nacional_Algorix.xlsx.")
+    trib = parametros_tributos(cfg)
+
+    # Serviços: nome curto -> códigos
+    ws = wb["Serviços"]
+    c = _cabecalho(ws)
+    precisa = ["Serviço (nome curto)", "Cód. Tributação Nacional", "Cód. Tributação Municipal (Rio)", "Código NBS"]
+    falta = [p for p in precisa if p not in c]
     if falta:
-        sys.exit("Parâmetros faltando na aba Parâmetros: " + ", ".join(falta))
-    if wb["Notas do mês"]["M5"].value is None or (
-            wb["Notas do mês"]["C5"].value is None and wb["Notas do mês"]["A5"].value is not None):
-        sys.exit("A planilha está sem os valores calculados. Abra no Excel, salve e rode de novo.")
-    # Tomadores (endereço)
-    toma = {}
-    if "Tomadores" in wb.sheetnames:
-        for r in wb["Tomadores"].iter_rows(min_row=5, values_only=True):
-            if r and r[0]:
-                toma[so_digitos(r[0])] = dict(ibge=so_digitos(r[2]), cep=so_digitos(r[3]), lgr=r[4], nro=r[5],
-                                              cpl=r[6], bairro=r[7], tel=so_digitos(r[8]), email=r[9])
+        sys.exit("Colunas não encontradas na aba Serviços: " + ", ".join(falta))
+    servicos = {}
+    for r in ws.iter_rows(min_row=5, values_only=True):
+        nome = r[c["Serviço (nome curto)"]]
+        if nome:
+            servicos[str(nome).strip()] = {
+                "Código de Tributação Nacional": str(r[c["Cód. Tributação Nacional"]] or "").strip(),
+                "Código Complementar Municipal": str(r[c["Cód. Tributação Municipal (Rio)"]] or "").strip(),
+                "Código NBS": str(r[c["Código NBS"]] or "").strip(),
+            }
+
+    # Tomadores: nome -> retém PIS/COFINS/CSLL?
+    ws = wb["Tomadores"]
+    c = _cabecalho(ws)
+    col_ret = next((j for n, j in c.items() if n.startswith("Retém PIS/COFINS/CSLL")), None)
+    if "Nome (razão social)" not in c or col_ret is None:
+        sys.exit("A aba Tomadores precisa das colunas 'Nome (razão social)' e 'Retém PIS/COFINS/CSLL?'.")
+    retem = {}
+    for r in ws.iter_rows(min_row=5, values_only=True):
+        nome = r[c["Nome (razão social)"]]
+        if nome:
+            retem[str(nome).strip()] = r[col_ret]
+
     # Notas
-    ws = wb["Notas do mês"]
-    cab = [c.value for c in ws[4]]
-    col = {str(n).strip(): i for i, n in enumerate(cab) if n}
-    precisa = ["Nº", "Status", "Data de competência", "CNPJ do tomador", "Razão social do tomador",
-               "E-mail p/ envio da NF", "Nº contrato", "Descrição do serviço (texto da nota)", "Valor do serviço (R$)",
-               "Conferência com itens", "ISS retido?", "Retém PIS/COFINS/CSLL?", "IRRF retido (R$)",
-               "Total PIS/COFINS/CSLL retido (R$)", "PIS próprio (R$)", "COFINS próprio (R$)", "Valor líquido (R$)"]
-    falta = [p for p in precisa if p not in col]
+    ws = wb[ABA_NOTAS]
+    c = _cabecalho(ws)
+    falta = [p for p in COLUNAS_NOTAS if p not in c]
     if falta:
-        sys.exit("Colunas não encontradas na aba Notas do mês: " + ", ".join(falta))
+        sys.exit(f"Colunas não encontradas na aba {ABA_NOTAS}: " + ", ".join(falta))
     notas = []
     for i, r in enumerate(ws.iter_rows(min_row=5, values_only=True), start=5):
-        if r[col["Nº"]] in (None, "") or not r[col["CNPJ do tomador"]]:
+        if not r[c["Status"]] or not r[c["Tomador"]]:
             continue
-        d = {k: r[j] for k, j in col.items()}
+        d = {interno: r[c[col]] for col, interno in COLUNAS_NOTAS.items()}
         d["_linha"] = i
+        erros = []
+        nome = str(d["Razão social do tomador"]).strip()
+        if d["CNPJ do tomador"] in (None, ""):
+            sys.exit(f"Linha {i}: CNPJ do tomador sem valor calculado. Abra a planilha no Excel, salve e rode de novo.")
+        if str(d["CNPJ do tomador"]).strip() == "não cadastrado":
+            erros.append("tomador não cadastrado na aba Tomadores")
+        ret = retem.get(nome)
+        if str(ret or "").strip() not in ("Sim", "Não"):
+            erros.append("aba Tomadores sem 'Sim' ou 'Não' em Retém PIS/COFINS/CSLL")
+        d["Retém PIS/COFINS/CSLL?"] = ret
+        serv = servicos.get(str(d["Serviço"] or "").strip())
+        if not serv:
+            erros.append(f"serviço '{d['Serviço']}' não encontrado na aba Serviços")
+        d["_par"] = {**trib, **(serv or {})}
+        d["_erros_planilha"] = erros
         notas.append(d)
-    return par, toma, notas
+    return {}, notas
 
 
 # ----------------------------------------------------------------- cálculo e checagens
@@ -181,9 +250,13 @@ def calcular(nota, par):
 
 
 def checar(nota, calc, toma):
-    erros = []
-    if abs(dec(nota["Conferência com itens"])) > Decimal("0.01"):
+    erros = list(nota.get("_erros_planilha") or [])
+    if abs(dec(nota.get("Conferência com itens"))) > Decimal("0.01"):
         erros.append("valor não bate com a soma dos itens")
+    if dec(nota.get("Desconto incondicionado (R$)")) != 0:
+        erros.append("desconto incondicionado não é tratado por este programa")
+    if dec(nota.get("INSS retido (R$)")) != 0:
+        erros.append("INSS retido não é tratado por este programa")
     if calc["valor"] <= 0:
         erros.append("valor do serviço zerado ou negativo")
     if not cnpj_valido(nota["CNPJ do tomador"]):
@@ -192,6 +265,8 @@ def checar(nota, calc, toma):
         erros.append("ISS retido = Sim não é tratado por este programa")
     for campo, k in (("IRRF retido (R$)", "irrf"), ("Total PIS/COFINS/CSLL retido (R$)", "pcc"),
                      ("PIS próprio (R$)", "pis"), ("COFINS próprio (R$)", "cofins")):
+        if campo not in nota:  # a planilha de controle não tem PIS/COFINS próprios: só calcula
+            continue
         if abs(dec(nota[campo]) - calc[k]) > Decimal("0.01"):
             erros.append(f"{campo} da planilha ({nota[campo]}) difere do cálculo ({calc[k]})")
     if len(str(nota["Descrição do serviço (texto da nota)"] or "")) > 2000:
@@ -476,10 +551,13 @@ def numero_nfse(xml):
 
 # ----------------------------------------------------------------- controle de numeração
 class Controle:
-    def __init__(self, caminho, ambiente):
+    def __init__(self, caminho, ambiente, inicio=1):
         self.caminho = caminho
         self.dados = json.loads(Path(caminho).read_text("utf-8")) if Path(caminho).exists() else {}
         self.amb = self.dados.setdefault(ambiente, {"proximo_numero": 1, "emitidas": {}, "pendentes": {}})
+        # Continua a numeração de quem já usou a série antes (ex.: Emissor Nacional web);
+        # nunca volta para trás.
+        self.amb["proximo_numero"] = max(self.amb["proximo_numero"], inicio)
 
     def salvar(self):
         tmp = str(self.caminho) + ".tmp"
@@ -506,7 +584,7 @@ def main():
     cfg = configparser.ConfigParser()
     if not cfg.read(a.config, encoding="utf-8"):
         sys.exit(f"Arquivo de configuração não encontrado: {a.config}")
-    par, toma, notas = ler_planilha(a.planilha)
+    toma, notas = ler_planilha(a.planilha, cfg)
     schema = etree.XMLSchema(etree.parse(str(AQUI / "schemas" / "DPS_v1.01.xsd")))
 
     amb = {"simular": "simulacao", "homologacao": "homologacao", "producao": "producao"}[a.modo]
@@ -514,7 +592,16 @@ def main():
     serie = cfg["emissao"].get("serie", "1")
     if not (1 <= int(serie) <= 49999):
         sys.exit("A série deve estar entre 1 e 49999 (faixa de aplicativo próprio).")
-    controle = Controle(AQUI / "controle_numeracao.json", amb)
+    inicio = cfg["emissao"].get("proximo_numero_dps", "").strip()
+    if inicio and not (inicio.isdigit() and int(inicio) >= 1):
+        sys.exit("[emissao] proximo_numero_dps deve ser um número inteiro (ex.: 245).")
+    if a.modo == "producao" and not inicio:
+        sys.exit("Preencha [emissao] proximo_numero_dps no config.ini antes de emitir em produção:\n"
+                 "é o número da última DPS já emitida na mesma série, mais 1 (veja \"Número da DPS\"\n"
+                 "no DANFSe ou no XML da última nota emitida). Sem isso o governo recusa por duplicidade.")
+    # Produção Restrita e simulação têm numeração própria: o número inicial só vale em produção.
+    controle = Controle(AQUI / "controle_numeracao.json", amb,
+                        int(inicio) if (inicio and a.modo == "producao") else 1)
 
     comp_txt = None
     fila, puladas = [], []
@@ -524,7 +611,7 @@ def main():
         status = str(n["Status"] or "").strip()
         if status != "A emitir":
             continue
-        calc = calcular(n, par)
+        calc = calcular(n, n["_par"])
         erros = checar(n, calc, toma)
         k = chave_nota(n)
         if k in controle.amb["emitidas"]:
@@ -586,7 +673,7 @@ def main():
             res = dict(linha=n["_linha"], contrato=n["Nº contrato"], tomador=nome, cnpj=n["CNPJ do tomador"],
                        valor=f'{calc["valor"]:.2f}', liquido=f'{calc["liquido"]:.2f}', numero_dps=numero,
                        situacao="", nfse="", chave="", mensagem="")
-            dps, id_dps = montar_dps(n, calc, par, toma, cfg, tp_amb, serie, numero)
+            dps, id_dps = montar_dps(n, calc, n["_par"], toma, cfg, tp_amb, serie, numero)
             if cert:
                 assinar(dps, cert, alg)
             erros = validar_xsd(dps, schema)
@@ -682,13 +769,13 @@ def registrar_ok(controle, k, numero, chave, xml_n, res, pasta, nome):
 
 def atualizar_planilha(caminho, resultados, pasta, amb):
     wb = openpyxl.load_workbook(caminho)  # mantém as fórmulas
-    ws = wb["Notas do mês"]
+    ws = wb[ABA_NOTAS]
     cab = {str(c.value).strip(): c.column for c in ws[4] if c.value}
     for r in resultados:
         if r["situacao"] == "EMITIDA" and amb == "producao":
             ws.cell(r["linha"], cab["Status"], "Emitida")
         if r["situacao"] == "EMITIDA":
-            ws.cell(r["linha"], cab["Nº NFS-e"], r["nfse"])
+            ws.cell(r["linha"], cab["Nº NFS-e emitida"], r["nfse"])
             ws.cell(r["linha"], cab["Chave de acesso"], r["chave"])
         ws.cell(r["linha"], cab["Observações"], f'{amb}: {r["situacao"]} {r["mensagem"]}'.strip()[:500])
     destino = pasta / (Path(caminho).stem + f"_{amb}.xlsx")

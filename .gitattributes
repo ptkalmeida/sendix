@@ -1,0 +1,2 @@
+# .bat guardado com CRLF no próprio repositório (vale também para o Download ZIP do GitHub)
+*.bat -text

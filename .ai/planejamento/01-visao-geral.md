@@ -119,8 +119,38 @@ Regra de negócio mantida sem mudança (precisa de decisão humana se for altera
 cancelada continua registrada como emitida no `controle_numeracao.json`, então o emissor não a
 reemite sozinho para o mesmo contrato e mês.
 
-## 9. Pendências de informação
+## 9. Item 1.7 — Ler a planilha real de controle (aprovado em 21/12/2026)
 
-- Planilha mensal de exemplo (`Faturamento_NFSe_<mês>.xlsx`) — não está na pasta; necessária para
-  testar com dados reais em modo simulação.
+A planilha de entrada passa a ser a que a Algorix já usa: `NFS-e_Emissor_Nacional_Algorix.xlsx`
+(abas "Notas a Emitir", "Tomadores", "Serviços", "Prestador"). O formato antigo
+(`Faturamento_NFSe_<mês>.xlsx`, abas "Notas do mês"/"Parâmetros") não existia na prática e deixa de ser lido.
+
+- Códigos do serviço (01.01.01 / 001 / NBS) vêm da aba "Serviços", pela coluna "Serviço" de cada nota.
+- "Retém PIS/COFINS/CSLL?" vem da aba "Tomadores" (coluna J), pelo nome do tomador.
+- Alíquotas federais, limite de dispensa e códigos IBS/CBS vão para o `config.ini`, seção `[tributos]`.
+- O emissor devolve o nº e a chave nas colunas "Nº NFS-e emitida" e "Chave de acesso" (numa cópia da planilha).
+- Notas com desconto ou INSS diferentes de zero são puladas (o programa não calcula esses casos).
+- Endereço do tomador não vai na DPS (a planilha não tem o código IBGE do município).
+- Conferência feita antes da mudança: o cálculo do programa bate com as 70 NFS-e de nov/2026 (IRRF e PIS/COFINS/CSLL).
+
+A confirmar antes da emissão real:
+- **Situação PIS/COFINS (CST)**: usado `01`; confirmar com a contabilidade.
+- ~~Série da DPS~~ — decidido pela solicitante em 21/12/2026: o Sendix continua a **série 99**,
+  a mesma das notas de nov/2026. Para não repetir número, o `config.ini` ganhou
+  `[emissao] proximo_numero_dps` (número da última DPS emitida + 1), obrigatório para emitir
+  em produção. Homologação/simulação seguem com numeração própria a partir de 1.
+- **Último número de DPS da série 99**: descobrir no DANFSe ("Número da DPS") ou no XML (`<nDPS>`)
+  da última nota emitida e preencher `proximo_numero_dps` antes da primeira emissão real.
+
+## 10. Pendências de informação
+
+Lista operacional atualizada (testes, ajustes e decisões): [`PENDENCIAS.md`](../../PENDENCIAS.md).
+
+
+- ~~Planilha mensal de exemplo~~ — resolvido: planilha de controle recebida em 21/12/2026 (item 1.7).
+  Simulação com as 70 notas de nov/2026: 70 DPS válidas no esquema oficial.
+- Telefone do prestador: `config.ini` tem (21) 3139-4056; as NFS-e de nov/2026 têm (21) 2224-7279.
+  Adiado pela solicitante em 21/12/2026 (não tratar no momento).
 - Pasta `.ai/skills/` e `.ai/guidelines/` citadas no `AGENTS.md` não existem neste computador.
+- `AGENTS.md` e `CLAUDE.md` copiados para a raiz do repositório em 21/12/2026 (antes ficavam só na Área de Trabalho),
+  para valerem em qualquer PC. A seção "Comandos do projeto" foi preenchida.
